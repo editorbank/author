@@ -108,8 +108,6 @@ class Config:
 
         if not cfg.ldap_url:
             errs.append("AUTH_LDAP_URL is required")
-        elif not cfg.ldap_url.lower().startswith("ldaps://"):
-            errs.append("AUTH_LDAP_URL must use ldaps:// scheme")
         if not cfg.ldap_base_dn:
             errs.append("AUTH_LDAP_BASE_DN is required")
         if not groups_raw:

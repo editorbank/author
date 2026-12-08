@@ -19,6 +19,11 @@ async def handle_health(request: web.Request) -> web.Response:
     return web.Response(status=200, text="ok\n")
 
 
+async def strip_server_headers(request: web.Request, response: web.StreamResponse) -> None:
+    response.headers.popall("Server", None)
+    response.headers.popall("Date", None)
+
+
 def _is_auth_path(request_path: str, auth_path: str) -> bool:
     if auth_path == "*":
         return True
@@ -49,6 +54,7 @@ def create_app() -> web.Application:
         return web.Response(status=404)
 
     app = web.Application()
+    app.on_response_prepare.append(strip_server_headers)
     app["config"] = cfg
     app["auth_service"] = auth_service
     app.router.add_route("*", "/{tail:.*}", handle_request)
