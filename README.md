@@ -24,9 +24,9 @@
 
 ## Переменные окружения (основные)
 
-Обязательные: `AUTH_LDAP_URL` (`ldaps://`), `AUTH_LDAP_BASE_DN`, `AUTH_LDAP_GROUPS` (DN групп через запятую), `AUTH_TIMEOUT_LDAP`.
+Обязательные: `AUTH_LDAP_URL` (`ldaps://`), `AUTH_LDAP_BASE_DN`, `AUTH_LDAP_GROUPS` (DN групп через точка запятой, двоеточие или вертикальную черту).
 
-Опциональные/дефолты: `AUTH_PATH=*`, `AUTH_HEALTH_PATH=/health`, `AUTH_METRICS_PATH=/metrics`, `AUTH_LDAP_DOMAIN`, `AUTH_LOGIN_MAX_LEN=256`, `AUTH_PASSWORD_MAX_LEN=256`, `AUTH_HASH_SALT` (>=16, иначе автогенерация), `CACHE_OK_SIZE/TTL=0`, `CACHE_FAIL_SIZE/TTL=0`, `AUTH_RL_MAX_FAILS/WINDOW_SEC/BLOCK_SEC=0`, `AUTH_LISTEN_ADDR=:8080`.
+Опциональные/дефолты: `AUTH_PATH=*`, `AUTH_HEALTH_PATH=/health`, `AUTH_METRICS_PATH=/metrics`, `AUTH_LDAP_DOMAIN`, `AUTH_TIMEOUT_LDAP=5`, `AUTH_LOGIN_MAX_LEN=256`, `AUTH_PASSWORD_MAX_LEN=256`, `AUTH_HASH_SALT` (>=16, иначе автогенерация), `CACHE_OK_SIZE/TTL=0`, `CACHE_FAIL_SIZE/TTL=0`, `AUTH_RL_MAX_FAILS/WINDOW_SEC/BLOCK_SEC=0`, `AUTH_LISTEN_ADDR=:8080`.
 
 ## Запуск
 

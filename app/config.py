@@ -47,7 +47,7 @@ class Config:
     ldap_base_dn: str = ""
     ldap_domain: str = ""
     ldap_groups: List[str] = field(default_factory=list)
-    ldap_timeout: float = 5.0
+    ldap_timeout: int = 5
 
     rl_max_fails: int = 0
     rl_window_sec: int = 0
@@ -113,16 +113,19 @@ class Config:
         if not groups_raw:
             errs.append("AUTH_LDAP_GROUPS is required")
         else:
-            cfg.ldap_groups = [g.strip() for g in groups_raw.split(",") if g.strip()]
+            cfg.ldap_groups = [g.strip() for g in groups_raw.split(r"[:;|\n\r]+") if g.strip()]
             if not cfg.ldap_groups:
                 errs.append("AUTH_LDAP_GROUPS must contain at least one group DN")
 
         try:
-            timeout = _env_int("AUTH_TIMEOUT_LDAP", None, required=True)
-            if timeout is None or timeout <= 0:
+            timeout = _env_int("AUTH_TIMEOUT_LDAP", None, required=False)
+            if timeout is None:
+                cfg.ldap_timeout = 5
+                logging.warning("AUTH_TIMEOUT_LDAP is not set; using default %s", cfg.ldap_timeout)
+            elif timeout <= 0:
                 errs.append("AUTH_TIMEOUT_LDAP must be a positive integer (seconds)")
             else:
-                cfg.ldap_timeout = float(timeout)
+                cfg.ldap_timeout = timeout
         except ValueError as exc:
             errs.append(str(exc))
 
