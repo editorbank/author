@@ -166,3 +166,22 @@ async def test_metrics_endpoint():
     text = await resp.text()
     assert "author_requests_total" in text
     await client.close()
+
+async def test_strip_server_headers_enabled():
+    cfg = make_cfg(strip_server_headers=True)
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/health")
+    assert resp.status == 200
+    assert "Server" not in resp.headers
+    assert "Date" not in resp.headers
+    await client.close()
+
+async def test_strip_server_headers_disabled():
+    cfg = make_cfg(strip_server_headers=False)
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/health")
+    assert resp.status == 200
+    assert "Server" in resp.headers
+    await client.close()

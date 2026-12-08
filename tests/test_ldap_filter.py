@@ -8,7 +8,7 @@ GROUPS = ["CN=AppUsers,OU=Groups,DC=corp,DC=local",
 
 
 def make_client():
-    return AdClient("ldaps://dc.corp.local:636", "DC=corp,DC=local", GROUPS, 10.0)
+    return AdClient("ldaps://dc.corp.local:636", "DC=corp,DC=local", GROUPS, 10)
 
 
 def test_full_dn_survives_escaping():

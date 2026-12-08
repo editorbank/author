@@ -71,19 +71,11 @@ def _env_log_level(name: str, default: str) -> str:
 
 
 def _parse_groups(raw: str) -> List[str]:
-    """Разбор AUTH_LDAP_GROUPS: DN групп содержат запятые, поэтому новой группой
-    считается фрагмент, начинающийся с CN=; остальные фрагменты продолжают DN."""
+    """Разбор AUTH_LDAP_GROUPS: DN групп содержат запятые, поэтому разделителями
+    могут быть точка с запятой, двоеточие, вертикальная черта и переводы строк"""
     if raw is None:
         return []
-    groups: List[str] = []
-    for frag in raw.split(","):
-        frag = frag.strip()
-        if not frag:
-            continue
-        if frag.upper().startswith("CN=") or not groups:
-            groups.append(frag)
-        else:
-            groups[-1] = f"{groups[-1]},{frag}"
+    groups: List[str] = raw.split(r"[:;|\n\r]+")
     return groups
 
 
@@ -107,7 +99,7 @@ class Config:
     base_dn: str = ""
     ldap_domain: Optional[str] = None
     groups: List[str] = field(default_factory=list)
-    ldap_timeout: float = 10.0
+    ldap_timeout: int = 10
     ldap_ca_file: Optional[str] = None
     # Rate limiting
     rl_max_fails: int = 0
@@ -127,6 +119,7 @@ class Config:
     # Служебные переменные вне ТЗ (см. README, раздел «Отступления от ТЗ»)
     port: int = 8080
     log_level: str = "INFO"
+    strip_server_headers: bool = False
 
     @property
     def cache_ok_enabled(self) -> bool:
@@ -194,7 +187,10 @@ def load_config() -> "tuple[Config, list[str]]":
     if not ldap_url:
         raise ConfigError("AUTH_LDAP_URL: переменная обязательна")
     if not ldap_url.strip().lower().startswith("ldaps://"):
-        raise ConfigError(f"AUTH_LDAP_URL: ожидается схема ldaps://, получено {ldap_url!r}")
+        warnings.append(
+            f"AUTH_LDAP_URL: ожидается схема ldaps://, получено {ldap_url!r}; "
+            "соединение с LDAP будет небезопасным"
+        )
     cfg.ldap_url = ldap_url.strip()
 
     base_dn = os.environ.get("AUTH_LDAP_BASE_DN", "").strip() or None
@@ -220,7 +216,7 @@ def load_config() -> "tuple[Config, list[str]]":
                 f"AUTH_LDAP_GROUPS: элемент {g!r} не начинается с CN= — проверьте формат полного DN"
             )
 
-    cfg.ldap_timeout = _env_float("AUTH_TIMEOUT_LDAP", 10.0, allow_zero=False)
+    cfg.ldap_timeout = _env_int("AUTH_TIMEOUT_LDAP", 10, allow_zero=False)
     cfg.ldap_ca_file = os.environ.get("AUTH_LDAP_CA_FILE", "").strip() or None
     if cfg.ldap_ca_file and not os.path.isfile(cfg.ldap_ca_file):
         raise ConfigError(f"AUTH_LDAP_CA_FILE: файл не найден: {cfg.ldap_ca_file}")
@@ -258,6 +254,7 @@ def load_config() -> "tuple[Config, list[str]]":
 
     cfg.port = _env_int("AUTH_PORT", 8080, allow_zero=False)
     cfg.log_level = _env_log_level("LOG_LEVEL", "INFO")
+    cfg.strip_server_headers = _env_bool("STRIP_SERVER_HEADERS", False)
 
     if cfg.health_path == cfg.metrics_path:
         warnings.append(

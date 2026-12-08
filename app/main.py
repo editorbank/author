@@ -31,8 +31,16 @@ def create_app(cfg: Config, ad_client: AdClient, metrics: Optional[Metrics] = No
         TTLCache(cfg.cache_fail_size, cfg.cache_fail_ttl) if cfg.cache_fail_enabled else None
     )
     app["rl"] = LoginRateLimiter(cfg.rl_max_fails, cfg.rl_window, cfg.rl_block)
+    if cfg.strip_server_headers:
+        app.on_response_prepare.append(strip_server_headers)
     app.router.add_route("*", "/{tail:.*}", handle)
     return app
+
+
+async def strip_server_headers(request: web.Request, response: web.StreamResponse) -> None:
+    """Удаляет заголовки Server и Date из ответа (STRIP_SERVER_HEADERS)."""
+    response.headers.popall("Server", None)
+    response.headers.popall("Date", None)
 
 
 async def handle(request: web.Request) -> web.Response:
@@ -93,7 +101,7 @@ async def handle(request: web.Request) -> web.Response:
         return web.Response(status=401)
 
     # Шаг 7: bind к AD учётными данными пользователя
-    bind_user = f"{norm}@{cfg.ldap_domain}" if cfg.ldap_domain else norm
+    bind_user = f"{norm}@{cfg.ldap_domain}" if cfg.ldap_domain else login_raw
     ad: AdClient = request.app["ad"]
     try:
         found = await ad.authenticate(bind_user, password, norm)
@@ -154,3 +162,6 @@ def run() -> None:
     app = create_app(cfg, ad, metrics=metrics)
     log.info("service starting on port %d", cfg.port)
     web.run_app(app, host="0.0.0.0", port=cfg.port, access_log=None)
+
+if __name__ == "__main__":
+    run()

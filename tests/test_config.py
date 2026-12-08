@@ -52,6 +52,20 @@ def test_log_level_invalid(monkeypatch):
     with pytest.raises(ConfigError):
         load_config()
 
+def test_ldap_timeout_default_is_int(monkeypatch):
+    monkeypatch.delenv("AUTH_TIMEOUT_LDAP", raising=False)
+    for k, v in build_env().items():
+        monkeypatch.setenv(k, v)
+    cfg, _ = load_config()
+    assert cfg.ldap_timeout == 10
+    assert isinstance(cfg.ldap_timeout, int)
+
+def test_ldap_timeout_rejects_non_int(monkeypatch):
+    for k, v in build_env(AUTH_TIMEOUT_LDAP="5.5").items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(ConfigError):
+        load_config()
+
 def test_ldap_url_required(monkeypatch):
     env = build_env()
     env.pop("AUTH_LDAP_URL")
@@ -60,11 +74,12 @@ def test_ldap_url_required(monkeypatch):
     with pytest.raises(ConfigError):
         load_config()
 
-def test_ldap_url_scheme(monkeypatch):
+def test_ldap_url_scheme_warns(monkeypatch):
     for k, v in build_env(AUTH_LDAP_URL="ldap://dc:389").items():
         monkeypatch.setenv(k, v)
-    with pytest.raises(ConfigError):
-        load_config()
+    cfg, warnings = load_config()
+    assert cfg.ldap_url == "ldap://dc:389"
+    assert any("ldaps://" in w for w in warnings)
 
 def test_salt_too_short(monkeypatch):
     for k, v in build_env(AUTH_HASH_SALT="short").items():

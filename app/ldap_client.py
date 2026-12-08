@@ -10,6 +10,7 @@ ldap3 — синхронная библиотека, поэтому все об�
 from __future__ import annotations
 
 import asyncio
+import logging
 import ssl
 import time
 from typing import Optional
@@ -19,6 +20,8 @@ from ldap3.core.exceptions import LDAPException
 
 from .metrics import Metrics
 from .normalize import escape_ldap_filter, escape_dn
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidCredentials(Exception):
@@ -32,11 +35,11 @@ class LdapUnavailable(Exception):
 class AdClient:
     """Синхронный клиент AD; вызывается из async-кода через authenticate()."""
 
-    def __init__(self, ldap_url: str, base_dn: str, groups, timeout: float,
+    def __init__(self, ldap_url: str, base_dn: str, groups, timeout: int,
                  ca_file: Optional[str] = None, metrics: Optional[Metrics] = None):
         self.ldap_url = ldap_url
         self.base_dn = base_dn
-        self.timeout = timeout
+        self.timeout = int(timeout)
         self._metrics = metrics
         # Фильтр собирается один раз: DN групп экранируются по RFC 4514,
         # на каждый запрос подставляется только экранированный логин (ТЗ п. 8).
@@ -47,6 +50,14 @@ class AdClient:
     # ---- синхронное ядро (выполняется в потоке) ----
 
     def _check_sync(self, bind_user: str, password: str, login_norm: str) -> bool:
+        logger.debug(
+            "LDAP request: url=%s base_dn=%s bind_user=%s login=%s timeout=%s",
+            self.ldap_url,
+            self.base_dn,
+            bind_user,
+            login_norm,
+            self.timeout,
+        )
         tls = Tls(validate=ssl.CERT_REQUIRED, **self._tls_kwargs)
         server = Server(
             self.ldap_url,
@@ -69,17 +80,31 @@ class AdClient:
                 bound = conn.bind()
             except LDAPException as exc:
                 self._observe("author_ldap_bind_seconds", time.monotonic() - t0)
+                logger.debug("LDAP bind exception: user=%s error=%s", bind_user, exc)
                 raise LdapUnavailable(f"ldap exception: {type(exc).__name__}") from exc
             self._observe("author_ldap_bind_seconds", time.monotonic() - t0)
             if not bound:
                 result = getattr(conn.result, "result", None) or {}
                 code = result.get("result")
                 desc = result.get("description", "")
+                logger.debug(
+                    "LDAP bind rejected: user=%s code=%s description=%s",
+                    bind_user,
+                    code,
+                    desc,
+                )
                 if code == 49 or desc == "invalidCredentials":
                     raise InvalidCredentials("invalid credentials")
                 raise LdapUnavailable(f"ldap bind error: code={code} desc={desc}")
+            logger.debug("LDAP bind succeeded: user=%s", bind_user)
 
             flt = self._filter_template.replace("{LOGIN}", escape_ldap_filter(login_norm))
+            logger.debug(
+                "LDAP search: base_dn=%s filter=%s attributes=%s size_limit=1",
+                self.base_dn,
+                flt,
+                ["objectClass"],
+            )
             t1 = time.monotonic()
             try:
                 found = conn.search(
@@ -91,20 +116,29 @@ class AdClient:
                 )
             except LDAPException as exc:
                 self._observe("author_ldap_search_seconds", time.monotonic() - t1)
+                logger.debug("LDAP search exception: user=%s filter=%s error=%s", bind_user, flt, exc)
                 raise LdapUnavailable(f"ldap exception: {type(exc).__name__}") from exc
             self._observe("author_ldap_search_seconds", time.monotonic() - t1)
             if not found:
                 result = getattr(conn.result, "result", None) or {}
                 desc = result.get("description", "")
+                logger.debug("LDAP search rejected: user=%s description=%s", bind_user, desc)
                 if desc not in ("success",):
                     raise LdapUnavailable(f"ldap search error: desc={desc}")
                 return False
-            return len(conn.entries) > 0
+            matched = len(conn.entries) > 0
+            logger.debug(
+                "LDAP search completed: user=%s entries=%d matched=%s",
+                bind_user,
+                len(conn.entries),
+                matched,
+            )
+            return matched
         finally:
             try:
                 conn.unbind()
-            except Exception:  # noqa: BLE001 — закрытие не должно маскировать результат
-                pass
+            except Exception as exc:  # noqa: BLE001 — закрытие не должно маскировать результат
+                logger.debug("LDAP unbind failed: url=%s error=%s", self.ldap_url, exc)
 
     def _observe(self, name: str, seconds: float) -> None:
         if self._metrics is not None:
