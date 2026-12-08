@@ -1,0 +1,3 @@
+# Лицензии: aiohttp — Apache-2.0; ldap3 — LGPLv3 (см. ТЗ п. 10 и README, раздел «Лицензии»)
+aiohttp>=3.9,<4
+ldap3>=2.9.1,<3

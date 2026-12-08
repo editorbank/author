@@ -1,0 +1,168 @@
+import base64
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from app.cache import TTLCache  # noqa: F401
+from app.config import Config
+from app.ldap_client import InvalidCredentials, LdapUnavailable
+from app.main import create_app
+
+SALT = "0123456789abcdef0123456789abcdef"
+
+
+class FakeAd:
+    def __init__(self, behavior="ok"):
+        self.calls = 0
+        self.behavior = behavior
+
+    async def authenticate(self, bind_user, password, login_norm):
+        self.calls += 1
+        if self.behavior == "invalid":
+            raise InvalidCredentials("invalid credentials")
+        if self.behavior == "unavailable":
+            raise LdapUnavailable("ad down")
+        return self.behavior == "ok"
+
+
+def make_cfg(**over):
+    cfg = Config(salt=SALT.encode())
+    for k, v in over.items():
+        setattr(cfg, k, v)
+    return cfg
+
+
+async def make_client(cfg, ad):
+    app = create_app(cfg, ad)
+    server = TestServer(app)
+    client = TestClient(server)
+    await client.start_server()
+    return client
+
+
+def basic(user, pw):
+    return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
+
+
+async def test_no_credentials_400():
+    cfg = make_cfg()
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/anything")
+    assert resp.status == 400
+    assert ad.calls == 0
+    await client.close()
+
+async def test_credentials_only_via_disabled_method_400():
+    cfg = make_cfg(basic_enabled=False, header_login=None, header_password=None)
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/x", headers=basic("vasya", "pw"))
+    assert resp.status == 400
+    assert ad.calls == 0
+    await client.close()
+
+async def test_basic_success_and_cache_hit():
+    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    r1 = await client.get("/auth", headers=basic("CORP\\vasya", "pw"))
+    assert r1.status == 200
+    assert ad.calls == 1
+    r2 = await client.get("/auth", headers=basic("vasya@corp.local", "pw"))
+    assert r2.status == 200
+    assert ad.calls == 1  # попадание в кэш: та же нормализованная пара
+    await client.close()
+
+async def test_invalid_credentials_cached():
+    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
+    ad = FakeAd(behavior="invalid")
+    client = await make_client(cfg, ad)
+    r1 = await client.post("/auth", data={"user": "vasya", "password": "bad"})
+    r2 = await client.post("/auth", data={"user": "vasya", "password": "bad"})
+    assert r1.status == 401 and r2.status == 401
+    assert ad.calls == 1  # второй запрос отвечен из fail-кэша
+    await client.close()
+
+async def test_user_not_in_groups_401():
+    cfg = make_cfg()
+    ad = FakeAd(behavior="not_found")
+    client = await make_client(cfg, ad)
+    resp = await client.get("/auth", headers=basic("vasya", "pw"))
+    assert resp.status == 401
+    await client.close()
+
+async def test_ad_unavailable_503_not_cached():
+    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
+    ad = FakeAd(behavior="unavailable")
+    client = await make_client(cfg, ad)
+    r1 = await client.get("/auth", headers=basic("vasya", "pw"))
+    r2 = await client.get("/auth", headers=basic("vasya", "pw"))
+    assert r1.status == 503 and r2.status == 503
+    assert ad.calls == 2  # ошибки LDAP не кэшируются
+    await client.close()
+
+async def test_length_limits_400_no_ad():
+    cfg = make_cfg(login_max_len=5, password_max_len=5)
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/auth", headers=basic("CORP\\longuser", "pw"))
+    assert resp.status == 400
+    assert ad.calls == 0
+    await client.close()
+
+async def test_rate_limit_blocks_after_threshold():
+    cfg = make_cfg(rl_max_fails=2, rl_window=60.0, rl_block=30.0)
+    ad = FakeAd(behavior="invalid")
+    client = await make_client(cfg, ad)
+    h = basic("vasya", "wrong")
+    r1 = await client.get("/auth", headers=h)
+    r2 = await client.get("/auth", headers=h)
+    r3 = await client.get("/auth", headers=h)  # блокировка: без обращения к AD
+    r4 = await client.get("/auth", headers=h)
+    assert r1.status == 401 and r2.status == 401 and r3.status == 401 and r4.status == 401
+    assert ad.calls == 2  # третий и четвёртый — без обращения к AD
+    await client.close()
+
+async def test_rate_limit_case_insensitive():
+    cfg = make_cfg(rl_max_fails=2, rl_window=60.0, rl_block=30.0)
+    ad = FakeAd(behavior="invalid")
+    client = await make_client(cfg, ad)
+    await client.get("/auth", headers=basic("vasya", "w"))
+    await client.get("/auth", headers=basic("VAS YA".replace(" ", ""), "w"))
+    r3 = await client.get("/auth", headers=basic("CORP\\Vasya", "w"))
+    assert r3.status == 401
+    assert ad.calls == 2  # третий запрос уже заблокирован (нормализация к нижнему регистру)
+    await client.close()
+
+async def test_cache_hit_returns_before_rl_check():
+    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, rl_max_fails=1, rl_window=60.0, rl_block=60.0)
+    ad = FakeAd(behavior="ok")
+    client = await make_client(cfg, ad)
+    h = basic("vasya", "pw")
+    assert (await client.get("/auth", headers=h)).status == 200  # первый: от AD
+    ad.behavior = "invalid"
+    r2 = await client.get("/auth", headers=h)  # попадание в ok-кэш: 200 без RL
+    assert r2.status == 200
+    assert ad.calls == 1
+    await client.close()
+
+async def test_health_and_404():
+    cfg = make_cfg(auth_path="/auth")
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    assert (await client.get("/health")).status == 200
+    assert (await client.get("/nope")).status == 404
+    assert ad.calls == 0
+    await client.close()
+
+async def test_metrics_endpoint():
+    cfg = make_cfg()
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    await client.get("/health")
+    resp = await client.get("/metrics")
+    assert resp.status == 200
+    text = await resp.text()
+    assert "author_requests_total" in text
+    await client.close()

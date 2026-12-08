@@ -1,0 +1,6 @@
+tests/
+__pycache__/
+*.pyc
+.pytest_cache/
+docker-compose.example.yml
+README.md

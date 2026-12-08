@@ -1,0 +1,26 @@
+# Пример запуска с ограничениями из ТЗ п. 10: непривилегированный пользователь,
+# корневая ФС только на чтение, записи только в /tmp (tmpfs).
+services:
+  author:
+    build: .
+    image: author:1.14.0
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      AUTH_PATH: "*"
+      AUTH_LDAP_URL: "ldaps://dc.corp.local:636"
+      AUTH_LDAP_BASE_DN: "DC=corp,DC=local"
+      AUTH_LDAP_GROUPS: "CN=AppUsers,OU=Groups,DC=corp,DC=local"
+      AUTH_HASH_SALT: "change-me-min-16-chars"
+      CACHE_OK_SIZE: "10000"
+      CACHE_OK_TTL: "300"
+      CACHE_FAIL_SIZE: "10000"
+      CACHE_FAIL_TTL: "60"
+      AUTH_RL_MAX_FAILS: "5"
+      AUTH_RL_WINDOW_SEC: "60"
+      AUTH_RL_BLOCK_SEC: "300"
+      LOG_LEVEL: "INFO"
+    ports:
+      - "8080:8080"
