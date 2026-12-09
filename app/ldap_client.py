@@ -20,6 +20,13 @@ from ldap3.core.exceptions import LDAPException
 
 from .metrics import Metrics
 from .normalize import escape_ldap_filter, escape_dn
+import os
+from ldap3.utils.log import set_library_log_detail_level, OFF, ERROR, BASIC, PROTOCOL, NETWORK, EXTENDED #, EXTENDED,PROTOCOL,NETWORK
+ldap3_log_level = (os.environ.get('LDAP3_LOG_LEVEL') or '').strip().upper()
+ldap3_log_levels = {"OFF":OFF, "ERROR":ERROR, "BASIC":BASIC, "PROTOCOL":PROTOCOL, "NETWORK":NETWORK, "EXTENDED":EXTENDED}
+
+if ldap3_log_level and ldap3_log_level in ldap3_log_levels:
+    set_library_log_detail_level(ldap3_log_levels[ldap3_log_level])
 
 logger = logging.getLogger(__name__)
 

@@ -6,5 +6,3 @@ __pycache__/
 *.log
 *.bak
 *.tmp
-
-ca.pem

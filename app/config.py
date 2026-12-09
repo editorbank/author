@@ -246,13 +246,12 @@ def load_config() -> "tuple[Config, list[str]]":
         if len(salt) < 16:
             raise ConfigError("AUTH_HASH_SALT: соль должна быть не менее 16 символов")
         cfg.salt = salt.encode("utf-8")
-    else:
-        cfg.salt = secrets.token_hex(32).encode("utf-8")
-        cfg.salt_generated = True
         warnings.append(
-            "AUTH_HASH_SALT не задана: соль сгенерирована при старте, "
-            "все ключи кэша обнуляются при перезапуске"
+            "AUTH_HASH_SALT задана принудительно"
         )
+    else:
+        cfg.salt = secrets.token_hex(16).encode("utf-8")
+        cfg.salt_generated = True
 
     cfg.port = _env_int("AUTH_PORT", 8080, allow_zero=False)
     cfg.log_level = _env_log_level("LOG_LEVEL", "INFO")
