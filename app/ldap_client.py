@@ -36,7 +36,8 @@ class AdClient:
     """Синхронный клиент AD; вызывается из async-кода через authenticate()."""
 
     def __init__(self, ldap_url: str, base_dn: str, groups, timeout: int,
-                 ca_file: Optional[str] = None, metrics: Optional[Metrics] = None):
+                 ca_file: Optional[str] = None, cert_ignore: bool = False,
+                 metrics: Optional[Metrics] = None):
         self.ldap_url = ldap_url
         self.base_dn = base_dn
         self.timeout = int(timeout)
@@ -45,7 +46,19 @@ class AdClient:
         # на каждый запрос подставляется только экранированный логин (ТЗ п. 8).
         group_clause = "(|" + "".join(f"(memberOf={escape_dn(g)})" for g in groups) + ")"
         self._filter_template = f"(&(objectClass=user)(sAMAccountName={{LOGIN}}){group_clause})"
-        self._tls_kwargs = {"ca_certs_file": ca_file} if ca_file else {}
+        try:
+            _tls_kwargs = {
+                "validate": ssl.CERT_REQUIRED
+                , "valid_names": ssl.CERT_NONE
+                }
+            if ca_file:
+                _tls_kwargs["ca_certs_file"] = ca_file
+            if cert_ignore:
+                _tls_kwargs["validate"] = ssl.CERT_NONE
+            logger.debug("LDAP TLS(%s)", _tls_kwargs)
+            self.tls = Tls(**_tls_kwargs)
+        except Exception as exc:    
+            logger.warning("LDAP TLS(%s) exception: %s", _tls_kwargs, exc)
 
     # ---- синхронное ядро (выполняется в потоке) ----
 
@@ -58,11 +71,10 @@ class AdClient:
             login_norm,
             self.timeout,
         )
-        tls = Tls(validate=ssl.CERT_REQUIRED, **self._tls_kwargs)
         server = Server(
             self.ldap_url,
             use_ssl=True,
-            tls=tls,
+            tls=self.tls,
             connect_timeout=self.timeout,
             get_info=None,  # без чтения схемы: экономим round-trip
         )

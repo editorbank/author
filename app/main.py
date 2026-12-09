@@ -157,6 +157,7 @@ def run() -> None:
         cfg.groups,
         cfg.ldap_timeout,
         ca_file=cfg.ldap_ca_file,
+        cert_ignore=cfg.ldap_cert_ignore,
         metrics=metrics,
     )
     app = create_app(cfg, ad, metrics=metrics)
