@@ -101,6 +101,7 @@ class Config:
     groups: List[str] = field(default_factory=list)
     ldap_timeout: int = 10
     ldap_ca_file: Optional[str] = None
+    ldap_cert_ignore: bool = False
     # Rate limiting
     rl_max_fails: int = 0
     rl_window: float = 0.0
@@ -218,6 +219,7 @@ def load_config() -> "tuple[Config, list[str]]":
 
     cfg.ldap_timeout = _env_int("AUTH_TIMEOUT_LDAP", 10, allow_zero=False)
     cfg.ldap_ca_file = os.environ.get("AUTH_LDAP_CA_FILE", "").strip() or None
+    cfg.ldap_cert_ignore = not _env_bool("AUTH_LDAP_CERT_VERIFICATION", True)
     if cfg.ldap_ca_file and not os.path.isfile(cfg.ldap_ca_file):
         raise ConfigError(f"AUTH_LDAP_CA_FILE: файл не найден: {cfg.ldap_ca_file}")
 
@@ -244,13 +246,12 @@ def load_config() -> "tuple[Config, list[str]]":
         if len(salt) < 16:
             raise ConfigError("AUTH_HASH_SALT: соль должна быть не менее 16 символов")
         cfg.salt = salt.encode("utf-8")
-    else:
-        cfg.salt = secrets.token_hex(32).encode("utf-8")
-        cfg.salt_generated = True
         warnings.append(
-            "AUTH_HASH_SALT не задана: соль сгенерирована при старте, "
-            "все ключи кэша обнуляются при перезапуске"
+            "AUTH_HASH_SALT задана принудительно"
         )
+    else:
+        cfg.salt = secrets.token_hex(16).encode("utf-8")
+        cfg.salt_generated = True
 
     cfg.port = _env_int("AUTH_PORT", 8080, allow_zero=False)
     cfg.log_level = _env_log_level("LOG_LEVEL", "INFO")
