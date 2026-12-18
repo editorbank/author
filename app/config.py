@@ -1,7 +1,7 @@
 """Разбор и валидация конфигурации из переменных окружения (ТЗ v1.14, п. 3)."""
 from __future__ import annotations
 
-import os
+import os,re
 import secrets
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -75,7 +75,7 @@ def _parse_groups(raw: str) -> List[str]:
     могут быть точка с запятой, двоеточие, вертикальная черта и переводы строк"""
     if raw is None:
         return []
-    groups: List[str] = raw.split(r"[:;|\n\r]+")
+    groups: List[str] = [ i.strip() for i in re.split(r"[:;|\n\r]+",raw) if i.strip() ]
     return groups
 
 

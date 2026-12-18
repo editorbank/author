@@ -7,6 +7,10 @@ ARG SERVICE_NAME=unname
 
 FROM ${FROM_IMAGE}
 
+ARG SERVICE_PORT
+ARG SERVICE_VERSION
+ARG SERVICE_NAME
+
 # Python и pip из штатного репозитория Astra; устанавливаются до смены пользователя
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-pip ca-certificates \
