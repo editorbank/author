@@ -39,4 +39,4 @@ $docker run -d  \
 # Ожидаем поднятия контейнера
 sleep 1; until curl -f http://$test_host:$test_port/health >/dev/null 2>&1; do sleep 1; done
 
-curl -u 'test1@test.local:Passw0rd!' http://$test_host:$test_port/auth -D-
+curl -u 'test1@test.local:Passw0rd!' http://$test_host:$test_port/basic -D-

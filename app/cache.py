@@ -52,6 +52,3 @@ class TTLCache(Generic[V]):
 
     def __len__(self) -> int:
         return len(self._d)
-
-    def clear(self) -> None:
-        self._d.clear()

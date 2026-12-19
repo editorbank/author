@@ -25,7 +25,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages -r requirement
 
 COPY app/ ./app/
 
-# Требования п. 10:
+# Требования:
 #  - произвольный непривилегированный UID/GID (runAsNonRoot / docker run --user);
 #  - порт непривилегированный (8080);
 #  - записи файлов только в /tmp (TMPDIR/HOME);
@@ -39,8 +39,5 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 ARG SERVICE_PORT
 EXPOSE ${SERVICE_PORT}
-
-# Дефолтный непривилегированный пользователь; оркестратор может переопределить --user
-#USER 65532:65532
 
 CMD ["python3", "-m", "app.main"]

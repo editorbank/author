@@ -1,10 +1,10 @@
-"""Разбор и валидация конфигурации из переменных окружения (ТЗ v1.14, п. 3)."""
+"""Разбор и валидация конфигурации из переменных окружения (ТЗ v1.16, п. 3)."""
 from __future__ import annotations
 
 import os,re
 import secrets
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 
 class ConfigError(Exception):
@@ -81,15 +81,15 @@ def _parse_groups(raw: str) -> List[str]:
 
 @dataclass
 class Config:
-    """Конфигурация сервиса. Значения по умолчанию — из таблицы п. 3 ТЗ v1.14."""
+    """Конфигурация сервиса. Значения по умолчанию — из таблицы п. 3 ТЗ v1.16."""
 
     # Маршрутизация
-    auth_path: str = "*"
     health_path: str = "/health"
-    metrics_path: str = "/metrics"
-    metrics_enabled: bool = True
+    metrics_path: Optional[str] = "/metrics"
+    basic_path: Optional[str] = "/basic"
+    header_path: Optional[str] = "/header"
+    form_path: Optional[str] = "/form"
     # Способы приёма учётных данных
-    basic_enabled: bool = True
     header_login: Optional[str] = "X-Auth-User"
     header_password: Optional[str] = "X-Auth-Password"
     form_login: Optional[str] = "user"
@@ -116,7 +116,6 @@ class Config:
     password_max_len: int = 256
     # Соль
     salt: bytes = b""
-    salt_generated: bool = False
     # Служебные переменные вне ТЗ (см. README, раздел «Отступления от ТЗ»)
     port: int = 8080
     log_level: str = "INFO"
@@ -131,20 +130,16 @@ class Config:
         return self.cache_fail_size > 0 and self.cache_fail_ttl > 0
 
     @property
-    def rl_enabled(self) -> bool:
-        return self.rl_max_fails > 0
-
-    @property
     def basic_active(self) -> bool:
-        return self.basic_enabled
+        return bool(self.basic_path)
 
     @property
     def headers_active(self) -> bool:
-        return bool(self.header_login and self.header_password)
+        return bool(self.header_path and self.header_login and self.header_password)
 
     @property
     def form_active(self) -> bool:
-        return bool(self.form_login and self.form_password)
+        return bool(self.form_path and self.form_login and self.form_password)
 
     def any_method_active(self) -> bool:
         return self.basic_active or self.headers_active or self.form_active
@@ -167,12 +162,12 @@ def load_config() -> "tuple[Config, list[str]]":
 
     cfg = Config()
 
-    cfg.auth_path = getenv_or_default("AUTH_PATH", "*") or "*"
     cfg.health_path = getenv_or_default("AUTH_HEALTH_PATH", "/health") or "/health"
-    cfg.metrics_path = getenv_or_default("AUTH_METRICS_PATH", "/metrics") or "/metrics"
-    cfg.metrics_enabled = _env_bool("AUTH_METRICS_ENABLED", True)
+    cfg.metrics_path = getenv_or_default("AUTH_METRICS_PATH", "/metrics")
+    cfg.basic_path = getenv_or_default("AUTH_BASIC_PATH", "/basic")
+    cfg.header_path = getenv_or_default("AUTH_HEADER_PATH", "/header")
+    cfg.form_path = getenv_or_default("AUTH_FORM_PATH", "/form")
 
-    cfg.basic_enabled = _env_bool("AUTH_BASIC_ENABLED", True)
     cfg.header_login = getenv_or_default("AUTH_HEADER_LOGIN", "X-Auth-User")
     cfg.header_password = getenv_or_default("AUTH_HEADER_PASSWORD", "X-Auth-Password")
     cfg.form_login = getenv_or_default("AUTH_FORM_LOGIN_FIELD", "user")
@@ -251,16 +246,25 @@ def load_config() -> "tuple[Config, list[str]]":
         )
     else:
         cfg.salt = secrets.token_hex(16).encode("utf-8")
-        cfg.salt_generated = True
 
     cfg.port = _env_int("AUTH_PORT", 8080, allow_zero=False)
     cfg.log_level = _env_log_level("LOG_LEVEL", "INFO")
     cfg.strip_server_headers = _env_bool("STRIP_SERVER_HEADERS", False)
 
-    if cfg.health_path == cfg.metrics_path:
-        warnings.append(
-            f"AUTH_HEALTH_PATH и AUTH_METRICS_PATH совпадают ({cfg.health_path}): "
-            "приоритет у health-check, /metrics доступен не будет"
-        )
+    configured = {
+        "AUTH_HEALTH_PATH": cfg.health_path,
+        "AUTH_METRICS_PATH": cfg.metrics_path,
+        "AUTH_BASIC_PATH": cfg.basic_path if cfg.basic_active else None,
+        "AUTH_HEADER_PATH": cfg.header_path if cfg.headers_active else None,
+        "AUTH_FORM_PATH": cfg.form_path if cfg.form_active else None,
+    }
+    seen: dict[str, str] = {}
+    for name, path in configured.items():
+        if not path:
+            continue
+        prev = seen.get(path)
+        if prev:
+            raise ConfigError(f"{name} и {prev} задают одинаковый путь {path!r}")
+        seen[path] = name
 
     return cfg, warnings

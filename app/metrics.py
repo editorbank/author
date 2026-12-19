@@ -6,7 +6,7 @@ success/fail структурам, таймеры LDAP-bind и LDAP-search, ме
 from __future__ import annotations
 
 import threading
-from typing import Dict, Iterable, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 Labels = Tuple[Tuple[str, str], ...]
 

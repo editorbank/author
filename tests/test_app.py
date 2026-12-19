@@ -1,9 +1,7 @@
 import base64
 
-import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from app.cache import TTLCache  # noqa: F401
 from app.config import Config
 from app.ldap_client import InvalidCredentials, LdapUnavailable
 from app.main import create_app
@@ -26,7 +24,7 @@ class FakeAd:
 
 
 def make_cfg(**over):
-    cfg = Config(salt=SALT.encode())
+    cfg = Config(salt=SALT.encode(), basic_path="/auth")
     for k, v in over.items():
         setattr(cfg, k, v)
     return cfg
@@ -44,23 +42,25 @@ def basic(user, pw):
     return {"Authorization": "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()}
 
 
+async def test_unknown_path_404():
+    cfg = make_cfg()
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/anything", headers=basic("vasya", "pw"))
+    assert resp.status == 404
+    assert ad.calls == 0
+    await client.close()
+
+
 async def test_no_credentials_400():
     cfg = make_cfg()
     ad = FakeAd()
     client = await make_client(cfg, ad)
-    resp = await client.get("/anything")
+    resp = await client.get("/auth")
     assert resp.status == 400
     assert ad.calls == 0
     await client.close()
 
-async def test_credentials_only_via_disabled_method_400():
-    cfg = make_cfg(basic_enabled=False, header_login=None, header_password=None)
-    ad = FakeAd()
-    client = await make_client(cfg, ad)
-    resp = await client.get("/x", headers=basic("vasya", "pw"))
-    assert resp.status == 400
-    assert ad.calls == 0
-    await client.close()
 
 async def test_basic_success_and_cache_hit():
     cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
@@ -71,18 +71,21 @@ async def test_basic_success_and_cache_hit():
     assert ad.calls == 1
     r2 = await client.get("/auth", headers=basic("vasya@corp.local", "pw"))
     assert r2.status == 200
-    assert ad.calls == 1  # попадание в кэш: та же нормализованная пара
+    assert ad.calls == 1
     await client.close()
 
+
 async def test_invalid_credentials_cached():
-    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
+    cfg = make_cfg(form_path="/auth", basic_path=None,
+                   cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
     ad = FakeAd(behavior="invalid")
     client = await make_client(cfg, ad)
     r1 = await client.post("/auth", data={"user": "vasya", "password": "bad"})
     r2 = await client.post("/auth", data={"user": "vasya", "password": "bad"})
     assert r1.status == 401 and r2.status == 401
-    assert ad.calls == 1  # второй запрос отвечен из fail-кэша
+    assert ad.calls == 1
     await client.close()
+
 
 async def test_user_not_in_groups_401():
     cfg = make_cfg()
@@ -92,6 +95,7 @@ async def test_user_not_in_groups_401():
     assert resp.status == 401
     await client.close()
 
+
 async def test_ad_unavailable_503_not_cached():
     cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, cache_fail_size=10, cache_fail_ttl=60)
     ad = FakeAd(behavior="unavailable")
@@ -99,8 +103,9 @@ async def test_ad_unavailable_503_not_cached():
     r1 = await client.get("/auth", headers=basic("vasya", "pw"))
     r2 = await client.get("/auth", headers=basic("vasya", "pw"))
     assert r1.status == 503 and r2.status == 503
-    assert ad.calls == 2  # ошибки LDAP не кэшируются
+    assert ad.calls == 2
     await client.close()
+
 
 async def test_length_limits_400_no_ad():
     cfg = make_cfg(login_max_len=5, password_max_len=5)
@@ -111,6 +116,7 @@ async def test_length_limits_400_no_ad():
     assert ad.calls == 0
     await client.close()
 
+
 async def test_rate_limit_blocks_after_threshold():
     cfg = make_cfg(rl_max_fails=2, rl_window=60.0, rl_block=30.0)
     ad = FakeAd(behavior="invalid")
@@ -118,43 +124,47 @@ async def test_rate_limit_blocks_after_threshold():
     h = basic("vasya", "wrong")
     r1 = await client.get("/auth", headers=h)
     r2 = await client.get("/auth", headers=h)
-    r3 = await client.get("/auth", headers=h)  # блокировка: без обращения к AD
+    r3 = await client.get("/auth", headers=h)
     r4 = await client.get("/auth", headers=h)
     assert r1.status == 401 and r2.status == 401 and r3.status == 401 and r4.status == 401
-    assert ad.calls == 2  # третий и четвёртый — без обращения к AD
+    assert ad.calls == 2
     await client.close()
+
 
 async def test_rate_limit_case_insensitive():
     cfg = make_cfg(rl_max_fails=2, rl_window=60.0, rl_block=30.0)
     ad = FakeAd(behavior="invalid")
     client = await make_client(cfg, ad)
     await client.get("/auth", headers=basic("vasya", "w"))
-    await client.get("/auth", headers=basic("VAS YA".replace(" ", ""), "w"))
+    await client.get("/auth", headers=basic("VASYA", "w"))
     r3 = await client.get("/auth", headers=basic("CORP\\Vasya", "w"))
     assert r3.status == 401
-    assert ad.calls == 2  # третий запрос уже заблокирован (нормализация к нижнему регистру)
+    assert ad.calls == 2
     await client.close()
+
 
 async def test_cache_hit_returns_before_rl_check():
     cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60, rl_max_fails=1, rl_window=60.0, rl_block=60.0)
     ad = FakeAd(behavior="ok")
     client = await make_client(cfg, ad)
     h = basic("vasya", "pw")
-    assert (await client.get("/auth", headers=h)).status == 200  # первый: от AD
+    assert (await client.get("/auth", headers=h)).status == 200
     ad.behavior = "invalid"
-    r2 = await client.get("/auth", headers=h)  # попадание в ok-кэш: 200 без RL
+    r2 = await client.get("/auth", headers=h)
     assert r2.status == 200
     assert ad.calls == 1
     await client.close()
 
+
 async def test_health_and_404():
-    cfg = make_cfg(auth_path="/auth")
+    cfg = make_cfg()
     ad = FakeAd()
     client = await make_client(cfg, ad)
     assert (await client.get("/health")).status == 200
     assert (await client.get("/nope")).status == 404
     assert ad.calls == 0
     await client.close()
+
 
 async def test_metrics_endpoint():
     cfg = make_cfg()
@@ -167,6 +177,16 @@ async def test_metrics_endpoint():
     assert "author_requests_total" in text
     await client.close()
 
+
+async def test_metrics_disabled_by_empty_path():
+    cfg = make_cfg(metrics_path=None)
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/metrics")
+    assert resp.status == 404
+    await client.close()
+
+
 async def test_strip_server_headers_enabled():
     cfg = make_cfg(strip_server_headers=True)
     ad = FakeAd()
@@ -177,6 +197,7 @@ async def test_strip_server_headers_enabled():
     assert "Date" not in resp.headers
     await client.close()
 
+
 async def test_strip_server_headers_disabled():
     cfg = make_cfg(strip_server_headers=False)
     ad = FakeAd()
@@ -184,4 +205,54 @@ async def test_strip_server_headers_disabled():
     resp = await client.get("/health")
     assert resp.status == 200
     assert "Server" in resp.headers
+    await client.close()
+
+
+async def test_basic_path_handler():
+    cfg = make_cfg(basic_path="/basic")
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/basic", headers=basic("vasya", "pw"))
+    assert resp.status == 200
+    assert ad.calls == 1
+    await client.close()
+
+
+async def test_header_path_handler():
+    cfg = make_cfg(basic_path=None, header_path="/hdr")
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/hdr", headers={"X-Auth-User": "vasya", "X-Auth-Password": "pw"})
+    assert resp.status == 200
+    assert ad.calls == 1
+    await client.close()
+
+
+async def test_form_path_handler():
+    cfg = make_cfg(basic_path=None, form_path="/form")
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.post("/form", data={"user": "vasya", "password": "pw"})
+    assert resp.status == 200
+    assert ad.calls == 1
+    await client.close()
+
+
+async def test_method_path_no_credentials_400():
+    cfg = make_cfg(basic_path="/basic")
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.get("/basic")
+    assert resp.status == 400
+    assert ad.calls == 0
+    await client.close()
+
+
+async def test_method_path_does_not_fallback_to_other_methods():
+    cfg = make_cfg(basic_path="/basic")
+    ad = FakeAd()
+    client = await make_client(cfg, ad)
+    resp = await client.post("/basic", data={"user": "vasya", "password": "pw"})
+    assert resp.status == 400
+    assert ad.calls == 0
     await client.close()
