@@ -13,7 +13,7 @@ import asyncio
 import logging
 import ssl
 import time
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from ldap3 import SUBTREE, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
@@ -44,11 +44,13 @@ class AdClient:
 
     def __init__(self, ldap_url: str, base_dn: str, groups, timeout: int,
                  ca_file: Optional[str] = None, cert_ignore: bool = False,
-                 metrics: Optional[Metrics] = None):
+                 metrics: Optional[Metrics] = None, include_memberof: bool = False):
         self.ldap_url = ldap_url
         self.base_dn = base_dn
+        self.groups = groups
         self.timeout = int(timeout)
         self._metrics = metrics
+        self._include_memberof = include_memberof
         # Фильтр собирается один раз: DN групп экранируются по RFC 4514,
         # на каждый запрос подставляется только экранированный логин (ТЗ п. 8).
         group_clause = "(|" + "".join(f"(memberOf={escape_dn(g)})" for g in groups) + ")"
@@ -68,7 +70,7 @@ class AdClient:
 
     # ---- синхронное ядро (выполняется в потоке) ----
 
-    def _check_sync(self, bind_user: str, password: str, login_norm: str) -> bool:
+    def _check_sync(self, bind_user: str, password: str, login_norm: str) -> Tuple[bool, List[str]]:
         logger.debug(
             "LDAP request: url=%s base_dn=%s bind_user=%s login=%s timeout=%s",
             self.ldap_url,
@@ -117,11 +119,12 @@ class AdClient:
             logger.debug("LDAP bind succeeded: user=%s", bind_user)
 
             flt = self._filter_template.replace("{LOGIN}", escape_ldap_filter(login_norm))
+            attributes = ["objectClass", "memberOf"] if self._include_memberof else ["objectClass"]
             logger.debug(
-                "LDAP search: base_dn=%s filter=%s attributes=%s size_limit=1",
+                "LDAP search: base_dn=%s filter=%s attributes=%r size_limit=1",
                 self.base_dn,
                 flt,
-                ["objectClass"],
+                attributes,
             )
             t1 = time.monotonic()
             try:
@@ -129,7 +132,7 @@ class AdClient:
                     self.base_dn,
                     flt,
                     search_scope=SUBTREE,
-                    attributes=["objectClass"],
+                    attributes=attributes,
                     size_limit=1,
                 )
             except LDAPException as exc:
@@ -143,15 +146,26 @@ class AdClient:
                 logger.debug("LDAP search rejected: user=%s description=%s", bind_user, desc)
                 if desc not in ("success",):
                     raise LdapUnavailable(f"ldap search error: desc={desc}")
-                return False
+                return False, []
             matched = len(conn.entries) > 0
+            groups: List[str] = []
+            if matched and self._include_memberof:
+                entry = conn.entries[0]
+                raw = getattr(entry, "memberOf", None)
+                if raw is not None:
+                    vals = raw.values if hasattr(raw, "values") else raw
+                    if isinstance(vals, (list, tuple)):
+                        groups = [str(v) for v in vals if str(v) in self.groups]
+                    elif vals:
+                        groups = [str(vals)] if str(vals) in self.groups else []
             logger.debug(
-                "LDAP search completed: user=%s entries=%d matched=%s",
+                "LDAP search completed: user=%s entries=%d matched=%s groups=%r",
                 bind_user,
                 len(conn.entries),
                 matched,
+                groups,
             )
-            return matched
+            return matched, groups
         finally:
             try:
                 conn.unbind()
@@ -164,8 +178,10 @@ class AdClient:
 
     # ---- асинхронная обёртка ----
 
-    async def authenticate(self, bind_user: str, password: str, login_norm: str) -> bool:
-        """True — пользователь найден фильтром членства; InvalidCredentials/LdapUnavailable."""
+    async def authenticate(
+        self, bind_user: str, password: str, login_norm: str
+    ) -> Tuple[bool, List[str]]:
+        """(found, groups) — пользователь найден фильтром членства; InvalidCredentials/LdapUnavailable."""
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             None, self._check_sync, bind_user, password, login_norm

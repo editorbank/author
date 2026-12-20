@@ -84,6 +84,38 @@ def test_inactive_method_path_does_not_conflict(monkeypatch):
     assert cfg.basic_active
     assert not cfg.headers_active
 
+def test_sema_defaults_disabled(monkeypatch):
+    for k, v in build_env().items():
+        monkeypatch.setenv(k, v)
+    cfg, _ = load_config()
+    assert cfg.sema_create_url is None
+    assert cfg.sema_api_key is None
+    assert cfg.sema_timeout == 3.0
+    assert cfg.sema_meta_groups is False
+
+
+def test_sema_requires_api_key(monkeypatch):
+    for k, v in build_env(AUTH_SEMA_CREATE_URL="http://sema:8081/create").items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(ConfigError):
+        load_config()
+
+
+def test_sema_api_key_without_url_warns(monkeypatch):
+    for k, v in build_env(AUTH_SEMA_API_KEY="secret").items():
+        monkeypatch.setenv(k, v)
+    cfg, warnings = load_config()
+    assert cfg.sema_create_url is None
+    assert any("AUTH_SEMA_API_KEY" in w for w in warnings)
+
+
+def test_sema_timeout_must_be_positive(monkeypatch):
+    for k, v in build_env(AUTH_SEMA_TIMEOUT="0").items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(ConfigError):
+        load_config()
+
+
 
 def test_log_level_default(monkeypatch):
     monkeypatch.delenv("LOG_LEVEL", raising=False)

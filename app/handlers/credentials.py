@@ -12,6 +12,7 @@ from ..ldap_client import AdClient, InvalidCredentials, LdapUnavailable
 from ..metrics import Metrics
 from ..normalize import normalize_login
 from ..ratelimit import LoginRateLimiter
+from ..sema_client import SemaClient, SeMaException
 
 log = logging.getLogger("author")
 
@@ -21,6 +22,7 @@ async def process_credentials(
 ) -> web.Response:
     cfg: Config = request.app["cfg"]
     metrics: Metrics = request.app["metrics"]
+    sema: Optional[SemaClient] = request.app.get("sema")
 
     if creds is None:
         metrics.inc("author_requests_total", {"code": "400", "kind": "auth"})
@@ -36,16 +38,22 @@ async def process_credentials(
         cfg.salt + b"\x00" + norm.encode("utf-8") + b"\x00" + password.encode("utf-8")
     ).hexdigest()
 
-    if cfg.cache_ok_enabled and request.app["cache_ok"].get(key) is not None:
-        metrics.inc("author_cache_hits_total", {"kind": "ok"})
-        metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
-        return web.Response(status=200)
+    if cfg.cache_ok_enabled:
+        value = request.app["cache_ok"].get(key)
+        if value is not None:
+            metrics.inc("author_cache_hits_total", {"kind": "ok"})
+            metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
+            raw_response, content_type = value
+            return web.Response(status=200, body=raw_response, content_type=content_type)
+
     if cfg.cache_fail_enabled and request.app["cache_fail"].get(key) is not None:
         metrics.inc("author_cache_hits_total", {"kind": "fail"})
         metrics.inc("author_requests_total", {"code": "401", "kind": "auth"})
         return web.Response(status=401)
+
     if cfg.cache_ok_enabled:
         metrics.inc("author_cache_misses_total", {"kind": "ok"})
+
     if cfg.cache_fail_enabled:
         metrics.inc("author_cache_misses_total", {"kind": "fail"})
 
@@ -59,7 +67,7 @@ async def process_credentials(
     bind_user = f"{norm}@{cfg.ldap_domain}" if cfg.ldap_domain else login_raw
     ad: AdClient = request.app["ad"]
     try:
-        found = await ad.authenticate(bind_user, password, norm)
+        found, groups = await ad.authenticate(bind_user, password, norm)
     except InvalidCredentials:
         metrics.inc("author_requests_total", {"code": "401", "kind": "auth"})
         if cfg.cache_fail_enabled:
@@ -69,18 +77,31 @@ async def process_credentials(
         return web.Response(status=401)
     except LdapUnavailable as exc:
         metrics.inc("author_requests_total", {"code": "503", "kind": "auth"})
-        log.info("result=503 reason=ldap_unavailable error=%s", type(exc).__name__)
+        log.info("result=503 reason=%s: %s", type(exc).__name__,str(exc))
         return web.json_response({"error": "ad unavailable"}, status=503)
 
-    if found:
+    if not found:
+        metrics.inc("author_requests_total", {"code": "401", "kind": "auth"})
+        if cfg.cache_fail_enabled:
+            request.app["cache_fail"].put(key, True)
+        rl.record_failure(norm)
+        log.info("result=401 reason=not_in_groups")
+        return web.Response(status=401)
+
+    #log.debug("process_credentials.sema: %r",sema)
+    if sema is not None:
+        try:
+            raw_response, content_type = await sema.create(norm, groups if cfg.sema_meta_groups else None)
+        except SeMaException as exc:
+            metrics.inc("author_requests_total", {"code": "503", "kind": "auth"})
+            log.info("result=503 reason=%s: %s", type(exc).__name__,str(exc))
+            return web.json_response({"error": "session service unavailable"}, status=503)
         metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
         if cfg.cache_ok_enabled:
-            request.app["cache_ok"].put(key, True)
-        return web.Response(status=200)
+            request.app["cache_ok"].put(key, (raw_response, content_type))
+            return web.Response(status=200, body=raw_response, content_type=content_type)
 
-    metrics.inc("author_requests_total", {"code": "401", "kind": "auth"})
-    if cfg.cache_fail_enabled:
-        request.app["cache_fail"].put(key, True)
-    rl.record_failure(norm)
-    log.info("result=401 reason=not_in_groups")
-    return web.Response(status=401)
+    metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
+    if cfg.cache_ok_enabled:
+        request.app["cache_ok"].put(key, True)
+    return web.Response(status=200)

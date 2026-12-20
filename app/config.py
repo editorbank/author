@@ -1,4 +1,4 @@
-"""Разбор и валидация конфигурации из переменных окружения (ТЗ v1.16, п. 3)."""
+"""Разбор и валидация конфигурации из переменных окружения (ТЗ v1.17, п. 3)."""
 from __future__ import annotations
 
 import os,re
@@ -81,7 +81,7 @@ def _parse_groups(raw: str) -> List[str]:
 
 @dataclass
 class Config:
-    """Конфигурация сервиса. Значения по умолчанию — из таблицы п. 3 ТЗ v1.16."""
+    """Конфигурация сервиса. Значения по умолчанию — из таблицы п. 3 ТЗ v1.17."""
 
     # Маршрутизация
     health_path: str = "/health"
@@ -102,6 +102,12 @@ class Config:
     ldap_timeout: int = 10
     ldap_ca_file: Optional[str] = None
     ldap_cert_ignore: bool = False
+    # SeMa
+    sema_create_url: Optional[str] = None
+    sema_api_key: Optional[str] = None
+    sema_timeout: float = 3.0
+    sema_meta_groups: bool = False
+    sema_method: str = "POST"
     # Rate limiting
     rl_max_fails: int = 0
     rl_window: float = 0.0
@@ -217,6 +223,20 @@ def load_config() -> "tuple[Config, list[str]]":
     cfg.ldap_cert_ignore = not _env_bool("AUTH_LDAP_CERT_VERIFICATION", True)
     if cfg.ldap_ca_file and not os.path.isfile(cfg.ldap_ca_file):
         raise ConfigError(f"AUTH_LDAP_CA_FILE: файл не найден: {cfg.ldap_ca_file}")
+
+    cfg.sema_create_url = os.environ.get("AUTH_SEMA_CREATE_URL", "").strip() or None
+    cfg.sema_api_key = os.environ.get("AUTH_SEMA_API_KEY", "").strip() or None
+    cfg.sema_timeout = _env_float("AUTH_SEMA_TIMEOUT", 3.0, allow_zero=False)
+    cfg.sema_meta_groups = _env_bool("AUTH_SEMA_META_GROUPS", False)
+    cfg.sema_method = os.environ.get("AUTH_SEMA_METHOD", "POST").strip().upper()
+    if cfg.sema_create_url and not cfg.sema_api_key:
+        raise ConfigError("AUTH_SEMA_API_KEY: обязателен при заданном AUTH_SEMA_CREATE_URL")
+    if not cfg.sema_create_url:
+        warnings.append("AUTH_SEMA_CREATE_URL не задан: интеграция сессий отключена!")
+    elif not cfg.sema_meta_groups:
+        warnings.append("AUTH_SEMA_META_GROUPS=false: мета информация о группах передаваться не будет!")
+    if cfg.sema_method not in ("POST","GET"):
+        raise ConfigError("Unexpected AUTH_SEMA_METHOD! Use GET or POST")
 
     cfg.rl_max_fails = _env_int("AUTH_RL_MAX_FAILS", 0)
     cfg.rl_window = _env_float("AUTH_RL_WINDOW_SEC", 0.0)

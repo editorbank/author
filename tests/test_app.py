@@ -10,9 +10,10 @@ SALT = "0123456789abcdef0123456789abcdef"
 
 
 class FakeAd:
-    def __init__(self, behavior="ok"):
+    def __init__(self, behavior="ok", groups=None):
         self.calls = 0
         self.behavior = behavior
+        self.groups = groups or []
 
     async def authenticate(self, bind_user, password, login_norm):
         self.calls += 1
@@ -20,7 +21,7 @@ class FakeAd:
             raise InvalidCredentials("invalid credentials")
         if self.behavior == "unavailable":
             raise LdapUnavailable("ad down")
-        return self.behavior == "ok"
+        return (self.behavior == "ok", self.groups)
 
 
 def make_cfg(**over):
@@ -30,8 +31,8 @@ def make_cfg(**over):
     return cfg
 
 
-async def make_client(cfg, ad):
-    app = create_app(cfg, ad)
+async def make_client(cfg, ad, sema=None):
+    app = create_app(cfg, ad, sema_client=sema)
     server = TestServer(app)
     client = TestClient(server)
     await client.start_server()
@@ -236,6 +237,108 @@ async def test_form_path_handler():
     assert resp.status == 200
     assert ad.calls == 1
     await client.close()
+
+class FakeSema:
+    def __init__(self, result=None, fail=False):
+        self.calls = []
+        self.result = result or {"session": "sid-1", "expires_in": 3600}
+        self.fail = fail
+
+    async def create(self, subject, groups=None):
+        self.calls.append({"subject": subject, "groups": groups})
+        if self.fail:
+            from app.sema_client import SeMaException
+            raise SeMaException("boom")
+        return self.result
+
+
+async def test_sema_success_returns_session():
+    cfg = make_cfg()
+    ad = FakeAd()
+    sema = FakeSema()
+    client = await make_client(cfg, ad, sema=sema)
+    resp = await client.get("/auth", headers=basic("CORP\\Vasya", "pw"))
+    assert resp.status == 200
+    data = await resp.json()
+    assert data["status"] == "ok"
+    assert data["session"] == "sid-1"
+    assert data["expires_in"] == 3600
+    assert sema.calls == [{"subject": "vasya", "groups": None}]
+    await client.close()
+
+
+async def test_sema_failure_returns_503_and_not_cached():
+    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60)
+    ad = FakeAd()
+    sema = FakeSema(fail=True)
+    client = await make_client(cfg, ad, sema=sema)
+    r1 = await client.get("/auth", headers=basic("vasya", "pw"))
+    r2 = await client.get("/auth", headers=basic("vasya", "pw"))
+    assert r1.status == 503
+    assert r2.status == 503
+    assert ad.calls == 2
+    assert len(sema.calls) == 2
+    await client.close()
+
+
+async def test_sema_not_called_when_disabled():
+    cfg = make_cfg()
+    ad = FakeAd()
+    client = await make_client(cfg, ad, sema=None)
+    resp = await client.get("/auth", headers=basic("vasya", "pw"))
+    assert resp.status == 200
+    assert await resp.text() == ""
+    await client.close()
+
+
+async def test_sema_not_called_on_cache_hit():
+    cfg = make_cfg(cache_ok_size=10, cache_ok_ttl=60)
+    ad = FakeAd()
+    sema = FakeSema()
+    client = await make_client(cfg, ad, sema=sema)
+    r1 = await client.get("/auth", headers=basic("vasya", "pw"))
+    r2 = await client.get("/auth", headers=basic("vasya", "pw"))
+    assert r1.status == 200
+    assert r2.status == 200
+    assert ad.calls == 1
+    assert len(sema.calls) == 1
+    await client.close()
+
+
+async def test_sema_not_called_on_rl_block():
+    cfg = make_cfg(rl_max_fails=1, rl_window=60.0, rl_block=30.0)
+    ad = FakeAd(behavior="invalid")
+    sema = FakeSema()
+    client = await make_client(cfg, ad, sema=sema)
+    await client.get("/auth", headers=basic("vasya", "bad"))
+    r2 = await client.get("/auth", headers=basic("vasya", "bad"))
+    assert r2.status == 401
+    assert ad.calls == 1
+    assert sema.calls == []
+    await client.close()
+
+
+async def test_sema_not_called_on_invalid_credentials():
+    cfg = make_cfg()
+    ad = FakeAd(behavior="invalid")
+    sema = FakeSema()
+    client = await make_client(cfg, ad, sema=sema)
+    resp = await client.get("/auth", headers=basic("vasya", "bad"))
+    assert resp.status == 401
+    assert sema.calls == []
+    await client.close()
+
+
+async def test_sema_meta_groups_passed_when_enabled():
+    cfg = make_cfg(sema_meta_groups=True)
+    ad = FakeAd(groups=["CN=G1,OU=Groups,DC=corp,DC=local"])
+    sema = FakeSema()
+    client = await make_client(cfg, ad, sema=sema)
+    resp = await client.get("/auth", headers=basic("vasya", "pw"))
+    assert resp.status == 200
+    assert sema.calls == [{"subject": "vasya", "groups": ["CN=G1,OU=Groups,DC=corp,DC=local"]}]
+    await client.close()
+
 
 
 async def test_method_path_no_credentials_400():

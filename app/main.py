@@ -18,16 +18,28 @@ from .handlers.strip_headers import strip_server_headers
 from .ldap_client import AdClient
 from .metrics import Metrics
 from .ratelimit import LoginRateLimiter
+from .sema_client import SemaClient
 
 log = logging.getLogger("author")
 
 
-def create_app(cfg: Config, ad_client: AdClient, metrics: Optional[Metrics] = None) -> web.Application:
+def create_app(
+    cfg: Config,
+    ad_client: AdClient,
+    metrics: Optional[Metrics] = None,
+    sema_client: Optional[SemaClient] = None,
+) -> web.Application:
     """Собирает aiohttp-приложение по готовой конфигурации."""
     app = web.Application(client_max_size=64 * 1024)
     app["cfg"] = cfg
     app["ad"] = ad_client
     app["metrics"] = metrics or Metrics(enabled=bool(cfg.metrics_path))
+    if sema_client is None and cfg.sema_create_url and cfg.sema_api_key:
+        sema_client = SemaClient(
+            cfg.sema_create_url, cfg.sema_api_key, cfg.sema_timeout,
+            metrics=app["metrics"], method=cfg.sema_method
+        )
+    app["sema"] = sema_client
     app["cache_ok"] = (
         TTLCache(cfg.cache_ok_size, cfg.cache_ok_ttl) if cfg.cache_ok_enabled else None
     )
@@ -77,6 +89,7 @@ def run() -> None:
         ca_file=cfg.ldap_ca_file,
         cert_ignore=cfg.ldap_cert_ignore,
         metrics=metrics,
+        include_memberof=cfg.sema_meta_groups,
     )
     app = create_app(cfg, ad, metrics=metrics)
     log.info("service starting on port %d", cfg.port)
