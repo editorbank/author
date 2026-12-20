@@ -43,8 +43,11 @@ async def process_credentials(
         if value is not None:
             metrics.inc("author_cache_hits_total", {"kind": "ok"})
             metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
-            raw_response, content_type = value
-            return web.Response(status=200, body=raw_response, content_type=content_type)
+            if sema is not None:
+                raw_response, content_type = value
+                return web.Response(status=200, body=raw_response, content_type=content_type)
+            else:    
+                return web.Response(status=200)
 
     if cfg.cache_fail_enabled and request.app["cache_fail"].get(key) is not None:
         metrics.inc("author_cache_hits_total", {"kind": "fail"})
