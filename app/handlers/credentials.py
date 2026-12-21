@@ -99,12 +99,12 @@ async def process_credentials(
             metrics.inc("author_requests_total", {"code": "503", "kind": "auth"})
             log.info("result=503 reason=%s: %s", type(exc).__name__,str(exc))
             return web.json_response({"error": "session service unavailable"}, status=503)
-        metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
         if cfg.cache_ok_enabled:
             request.app["cache_ok"].put(key, (raw_response, content_type))
-            return web.Response(status=200, body=raw_response, content_type=content_type)
-
-    metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
-    if cfg.cache_ok_enabled:
-        request.app["cache_ok"].put(key, True)
-    return web.Response(status=200)
+        metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
+        return web.Response(status=200, body=raw_response, content_type=content_type)
+    else:
+        metrics.inc("author_requests_total", {"code": "200", "kind": "auth"})
+        if cfg.cache_ok_enabled:
+            request.app["cache_ok"].put(key, True)
+        return web.Response(status=200)

@@ -241,7 +241,10 @@ async def test_form_path_handler():
 class FakeSema:
     def __init__(self, result=None, fail=False):
         self.calls = []
-        self.result = result or {"session": "sid-1", "expires_in": 3600}
+        self.result = result or (
+            b'{"status":"ok","session":"sid-1","expires_in":3600}',
+            "application/json",
+        )
         self.fail = fail
 
     async def create(self, subject, groups=None):

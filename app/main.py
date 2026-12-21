@@ -34,7 +34,7 @@ def create_app(
     app["cfg"] = cfg
     app["ad"] = ad_client
     app["metrics"] = metrics or Metrics(enabled=bool(cfg.metrics_path))
-    if sema_client is None and cfg.sema_create_url and cfg.sema_api_key:
+    if sema_client is None and cfg.sema_create_url:
         sema_client = SemaClient(
             cfg.sema_create_url, cfg.sema_api_key, cfg.sema_timeout,
             metrics=app["metrics"], method=cfg.sema_method

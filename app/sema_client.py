@@ -34,17 +34,16 @@ class SemaClient:
         self._metrics = metrics
         self.method = method
 
-    def _create_sync(self, subject: str, groups: Optional[List[str]]) -> (bytes,str) :
+    def _create_sync(self, subject: str, groups: Optional[List[str]]) -> tuple[bytes, str]:
         log.debug("SemaClient._create_sync: subject:%r, groups:%r",
             subject, groups)
         body: Dict[str, Any] = {"subject": subject, "meta": {}}
         if groups is not None:
             body["meta"]["groups"] = groups
-        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        method = self.method
         if self.method == "GET":
+            body["meta"] = json.dumps(body["meta"], ensure_ascii=False)
             query_string = urlencode(body)
-            url = f"{self.create_url}?{query_string}" if data else self.create_url
+            url = f"{self.create_url}?{query_string}"
             log.debug("method=%r, url=%r", self.method, url)
 
             req = request.Request(
@@ -57,6 +56,7 @@ class SemaClient:
             )
 
         else: #  method == "POST"
+            data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             log.debug("method=%r, url=%r, data=%r", self.method, self.create_url, data)
             req = request.Request(
                 self.create_url,
@@ -95,6 +95,6 @@ class SemaClient:
         if self._metrics is not None:
             self._metrics.observe(name, seconds)
 
-    async def create(self, subject: str, groups: Optional[List[str]] = None) -> Dict[str, Any]:
+    async def create(self, subject: str, groups: Optional[List[str]] = None) -> tuple[bytes, str]:
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._create_sync, subject, groups)

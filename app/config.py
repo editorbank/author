@@ -225,12 +225,12 @@ def load_config() -> "tuple[Config, list[str]]":
         raise ConfigError(f"AUTH_LDAP_CA_FILE: файл не найден: {cfg.ldap_ca_file}")
 
     cfg.sema_create_url = os.environ.get("AUTH_SEMA_CREATE_URL", "").strip() or None
-    cfg.sema_api_key = os.environ.get("AUTH_SEMA_API_KEY", "").strip() or None
+    cfg.sema_api_key = os.environ.get("AUTH_SEMA_API_KEY", "").strip()
     cfg.sema_timeout = _env_float("AUTH_SEMA_TIMEOUT", 3.0, allow_zero=False)
     cfg.sema_meta_groups = _env_bool("AUTH_SEMA_META_GROUPS", False)
     cfg.sema_method = os.environ.get("AUTH_SEMA_METHOD", "POST").strip().upper()
     if cfg.sema_create_url and not cfg.sema_api_key:
-        raise ConfigError("AUTH_SEMA_API_KEY: обязателен при заданном AUTH_SEMA_CREATE_URL")
+        warnings.append("AUTH_SEMA_API_KEY: не задан!")
     if not cfg.sema_create_url:
         warnings.append("AUTH_SEMA_CREATE_URL не задан: интеграция сессий отключена!")
     elif not cfg.sema_meta_groups:

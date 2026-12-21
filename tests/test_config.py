@@ -89,24 +89,42 @@ def test_sema_defaults_disabled(monkeypatch):
         monkeypatch.setenv(k, v)
     cfg, _ = load_config()
     assert cfg.sema_create_url is None
-    assert cfg.sema_api_key is None
+    assert cfg.sema_api_key == ""
     assert cfg.sema_timeout == 3.0
     assert cfg.sema_meta_groups is False
+    assert cfg.sema_method == "POST"
 
 
-def test_sema_requires_api_key(monkeypatch):
+def test_sema_url_without_api_key_warns(monkeypatch):
     for k, v in build_env(AUTH_SEMA_CREATE_URL="http://sema:8081/create").items():
         monkeypatch.setenv(k, v)
-    with pytest.raises(ConfigError):
-        load_config()
+    cfg, warnings = load_config()
+    assert cfg.sema_create_url == "http://sema:8081/create"
+    assert cfg.sema_api_key == ""
+    assert any("AUTH_SEMA_API_KEY" in w for w in warnings)
 
 
-def test_sema_api_key_without_url_warns(monkeypatch):
+def test_sema_api_key_without_url_no_warning(monkeypatch):
     for k, v in build_env(AUTH_SEMA_API_KEY="secret").items():
         monkeypatch.setenv(k, v)
     cfg, warnings = load_config()
     assert cfg.sema_create_url is None
-    assert any("AUTH_SEMA_API_KEY" in w for w in warnings)
+    assert cfg.sema_api_key == "secret"
+    assert not any("AUTH_SEMA_API_KEY" in w for w in warnings)
+
+
+def test_sema_method_get(monkeypatch):
+    for k, v in build_env(AUTH_SEMA_METHOD="get").items():
+        monkeypatch.setenv(k, v)
+    cfg, _ = load_config()
+    assert cfg.sema_method == "GET"
+
+
+def test_sema_method_invalid(monkeypatch):
+    for k, v in build_env(AUTH_SEMA_METHOD="PUT").items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(ConfigError):
+        load_config()
 
 
 def test_sema_timeout_must_be_positive(monkeypatch):
