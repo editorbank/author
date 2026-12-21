@@ -1,5 +1,6 @@
 set -xueo pipefail
 cd "$(dirname $0)"; source "project.properties"
+ldaps_pod="smblds-test"
 
 $docker rm -f "${SERVICE_NAME}-test" || true
 
@@ -8,10 +9,10 @@ $docker rm -f "${SERVICE_NAME}-test" || true
 #  | sed -n '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/p' > ./ca.pem.bak
 
 # добываем ca.pem для его мапинга в тестовый контейнер
-$docker cp smblds:/var/lib/samba/private/tls/ca.pem ./ca.pem.tmp
+$docker cp "${ldaps_pod}":/var/lib/samba/private/tls/ca.pem ./ca.pem.tmp
 
 # добываем имя машины с AD и делаем, ассоциируем его со своим внешним IP и делаем файл /etc/hosts для его мапинга в тестовый контейнер
-ldaps_host="$($docker exec smblds uname -n).test.local"
+ldaps_host="$($docker exec "${ldaps_pod}" uname -n).test.local"
 echo "$test_host $ldaps_host" >./hosts.tmp
 
 
