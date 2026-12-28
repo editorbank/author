@@ -9,7 +9,6 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777
     environment:
-      AUTH_PATH: "*"
       AUTH_LDAP_URL: "ldaps://dc.corp.local:636"
       AUTH_LDAP_BASE_DN: "DC=corp,DC=local"
       AUTH_LDAP_GROUPS: "CN=AppUsers,OU=Groups,DC=corp,DC=local"

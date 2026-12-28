@@ -56,8 +56,7 @@ class AdClient:
         try:
             _tls_kwargs = {
                 "validate": ssl.CERT_REQUIRED
-                , "valid_names": ssl.CERT_NONE
-                }
+                 }
             if ca_file:
                 _tls_kwargs["ca_certs_file"] = ca_file
             if cert_ignore:

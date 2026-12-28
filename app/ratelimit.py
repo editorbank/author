@@ -59,10 +59,3 @@ class LoginRateLimiter:
         if len(dq) >= self.max_fails:
             self._blocked_until[login] = now + self.block
             self._fails.pop(login, None)
-
-    def active_blocks(self) -> int:
-        """Число активных блокировок (для метрик)."""
-        if not self.enabled:
-            return 0
-        now = self._clock()
-        return sum(1 for t in self._blocked_until.values() if t > now)
